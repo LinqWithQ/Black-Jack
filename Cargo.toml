@@ -4,8 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+s2n-quic = "1"
 quinn = "0.11"
-rustls = { version = "0.23", features = ["ring"] }
 rcgen = "0.13"
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0"
+cxx = "1.0"
+rand = "0.10.0"
+
+[build-dependencies]
+cxx-build = "1.0"
+
+[[bin]]
+name = "house"
+path = "src/house/server.rs"
