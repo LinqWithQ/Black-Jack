@@ -32,17 +32,35 @@ async fn serve_clients(mut server: Server, activity: Arc<Notify>) {
         activity.notify_one();
         let activity = Arc::clone(&activity);
         tokio::spawn(async move {
-            while let Ok(Some(mut stream)) = connection.accept_bidirectional_stream().await {
-                let activity = Arc::clone(&activity);
-                tokio::spawn(async move {
-                    while let Ok(Some(_)) = stream.receive().await {
-                        activity.notify_one();
-                        stream
-                            .send("BLACK JACK".into())
-                            .await
-                            .expect("stream should be open");
+            let mut buffer = Vec::<u8>::with_capacity(1024);
+
+            while let Ok(Some(chunk)) = stream.receive().await {
+                activity.notify_one();
+
+                let previous_len = buffer.len();
+                buffer.extend_from_slice(&chunk);
+
+                let mut start = 0;
+
+                for i in previous_len..buffer.len() {
+                    if buffer[i] == b';' {
+                        let request = &buffer[start..i];
+
+                        if request == b"BLACK JACK" {
+                            if stream.send("BLACK JACK;".into()).await.is_err() {
+                                return;
+                            }
+                        }
+
+                        start = i + 1;
                     }
-                });
+                }
+
+                buffer.drain(..start);
+
+                if buffer.len() > 4096 {
+                    return;
+                }
             }
         });
     }
