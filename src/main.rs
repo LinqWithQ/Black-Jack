@@ -11,7 +11,7 @@ const LOWER_PORT: u16 = 32768;
 const UPPER_PORT: u16 = 60999;
 const REQUEST: &[u8] = b"BLACK JACK?";
 const RESPONSE: &[u8] = b"BLACK JACK!";
-const NUMBER_OF_THREADS: usize = 16;
+const NUMBER_OF_THREADS: usize = 128;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
