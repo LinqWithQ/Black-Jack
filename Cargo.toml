@@ -13,7 +13,7 @@ cxx = "1.0"
 rand = "0.10.0"
 
 [build-dependencies]
-cxx-build = "1.0"
+cc = "1"
 
 [[bin]]
 name = "house"

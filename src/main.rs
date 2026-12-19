@@ -5,8 +5,10 @@ use std::sync::Arc;
 use tokio::net::UdpSocket;
 use tokio::time::{timeout, Duration};
 use tokio::task::JoinSet;
+use tokio::io::{stdin, AsyncBufReadExt};
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(10);
+const STANDARD_TIMEOUT: Duration = Duration::from_millis(500);
 const LOWER_PORT: u16 = 32768;
 const UPPER_PORT: u16 = 60999;
 const REQUEST: &[u8] = b"BLACK JACK?";
@@ -15,17 +17,35 @@ const NUMBER_OF_THREADS: usize = 128;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    match discover_house_server().await {
-        Ok(port) => {
-            println!("House server discovered on port {}", port);
+    let mut house_port: u16 = get_house_port().await?;
+    let socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let mut reader = tokio::io::BufReader::new(stdin());
+    let mut input = String::new();
+
+    println!("Weclome to Black Jack.");
+
+    loop {
+        input.clear();
+
+        if reader.read_line(&mut input).await? == 0 {
+            break;
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            println!("House server not found. Starting a new one.");
-            let port = start_house_server()?;
-            println!("House server started on port {port}");
+
+        if input.trim() == "exit" {
+            break;
         }
-        Err(e) => return Err(e),
+
+        if !ping_house(&socket, house_port).await? {
+            house_port = get_house_port().await?;
+        }
+
+        match input.trim() {
+            "list" | "ls" => println!("{}", get_house_reponse(&socket, house_port, "list").await?),
+            "create" | "new" => println!("{}", get_house_reponse(&socket, house_port, "default table").await?),
+            _ => println!("Unknown command"),
+        }
     }
+
     Ok(())
 }
 
@@ -85,7 +105,7 @@ async fn discover_house_server() -> std::io::Result<u16> {
 }
 
 fn start_house_server() -> std::io::Result<u16> {
-    let mut child = Command::new("./target/debug/house")
+    let mut child = Command::new(std::env::current_exe()?.with_file_name("house"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -101,4 +121,65 @@ fn start_house_server() -> std::io::Result<u16> {
         .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
 
     Ok(port)
+}
+
+async fn get_house_port() -> std::io::Result<u16> {
+    match discover_house_server().await {
+        Ok(port) => Ok(port),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            start_house_server()
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn ping_house(socket: &UdpSocket, house_port: u16) -> std::io::Result<bool> {
+    let addr = format!("127.0.0.1:{}", house_port);
+    let mut buffer: [u8; 16] = [0u8; 16];
+    socket.send_to(b"PING", &addr).await?;
+    match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
+        Ok(Ok((len, _))) => {
+            if &buffer[..len] == b"PONG"{
+                return Ok(true)
+            } else {
+                return Ok(false)
+            }
+        }
+        Ok(Err(e)) => {
+            // std::io::Error
+            return Err(e);
+        }
+        Err(_) => {
+            // Timeout occurred, no response received
+            return Ok(false)
+        }
+    }
+}
+
+async fn get_house_reponse(socket: &UdpSocket, house_port: u16, request: &str) -> std::io::Result<String> {
+    let addr = format!("127.0.0.1:{}", house_port);
+    let mut buffer: [u8; 1024] = [0u8; 1024];
+    socket.send_to(request.as_bytes(), &addr).await?;
+    let mut response: String = String::new();
+    loop {
+        match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
+            Ok(Ok((len, _))) => {
+                response += &String::from_utf8_lossy(&buffer[..len]);
+            }
+            Ok(Err(e)) => {
+                // std::io::Error
+                return Err(e);
+            }
+            Err(_) => {
+                if response.is_empty() {
+                    return Err(Error::new(
+                    ErrorKind::TimedOut,
+                    "House server response timed out",
+                    ));
+                } else {
+                    return Ok(response)
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,111 @@
+#include <iostream>
+#include <cstring>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unordered_map>
+#include <sys/time.h>
+#include <cerrno>
+
+constexpr int PORT = 0;
+constexpr int BUFFER_SIZE = 256;
+constexpr int IDLE_TIMEOUT = 60;
+
+sockaddr_in house_server_addr{};
+
+std::unordered_map<uint16_t, uint16_t> players;
+
+int main(int argc, char* argv[]) {
+    if (argc != 2) {
+        std::cerr << "Usage: " << argv[0] << " <house_port>\n";
+        return 1;
+    }
+
+    // house server's addr
+    int house_server_port = std::stoi(argv[1]);
+    house_server_addr.sin_family = AF_INET;
+    house_server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    house_server_addr.sin_port = htons(house_server_port);
+
+    int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sockfd < 0) {
+        perror("Socket creation failed");
+        return 1;
+    }
+
+    sockaddr_in server_addr{};
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_addr.s_addr = INADDR_ANY;
+    server_addr.sin_port = htons(PORT);
+    if (bind(sockfd, reinterpret_cast<sockaddr*>(&server_addr), sizeof(server_addr)) < 0) {
+        perror("Bind failed");
+        close(sockfd);
+        return 1;
+    }
+
+    socklen_t addr_len = sizeof(server_addr);
+    if (getsockname(sockfd, reinterpret_cast<sockaddr*>(&server_addr),
+                    &addr_len) < 0) {
+        perror("getsockname failed");
+        close(sockfd);
+        return 1;
+    }
+    uint16_t assignedPort = ntohs(server_addr.sin_port);
+    std::cout << assignedPort << std::endl;
+
+    char buffer[BUFFER_SIZE];
+    std::memset(buffer, 0, BUFFER_SIZE);
+
+    // self terminate if idling
+    timeval timeout{};
+    timeout.tv_sec = IDLE_TIMEOUT;
+    timeout.tv_usec = 0;
+    if (setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO,
+                &timeout, sizeof(timeout)) < 0) {
+        perror("Failed to set timeout");
+        close(sockfd);
+        return 1;
+    }
+
+    // signal house
+    std::cout << "READY" << std::endl;
+
+    while (true) {
+        sockaddr_in client_addr{};
+        socklen_t client_len = sizeof(client_addr);
+
+        ssize_t bytes_received = recvfrom(
+            sockfd, buffer, BUFFER_SIZE - 1, 0,
+            reinterpret_cast<sockaddr*>(&client_addr), &client_len
+        );
+
+        // checking timeout and runtime error
+        if (bytes_received < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                std::cerr << "Idle for 1 minute. Shutting down.\n";
+                break;
+            }
+
+            perror("recvfrom failed");
+            close(sockfd);
+            return 1;
+        }
+
+        buffer[bytes_received] = '\0';
+
+        // repponse
+        const char* reply = "Hello from server testing";
+        sendto(
+            sockfd, reply, std::strlen(reply), 0,
+            reinterpret_cast<sockaddr*>(&client_addr), client_len
+        );
+    }
+
+    close(sockfd);
+    return 0;
+}
