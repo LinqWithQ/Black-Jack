@@ -1,185 +1,47 @@
-use std::process::{Command, Stdio};
-use std::io::{BufRead, BufReader, Error, ErrorKind};
-use std::sync::Arc;
-
-use tokio::net::UdpSocket;
-use tokio::time::{timeout, Duration};
-use tokio::task::JoinSet;
-use tokio::io::{stdin, AsyncBufReadExt};
-
-const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(10);
-const STANDARD_TIMEOUT: Duration = Duration::from_millis(500);
-const LOWER_PORT: u16 = 32768;
-const UPPER_PORT: u16 = 60999;
-const REQUEST: &[u8] = b"BLACK JACK?";
-const RESPONSE: &[u8] = b"BLACK JACK!";
-const NUMBER_OF_THREADS: usize = 128;
+use std::io::{self, pipe};
+use std::process::Stdio;
+use tokio::process::Command;
+use command_fds::{CommandFdExt, FdMapping};
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let mut house_port: u16 = get_house_port().await?;
-    let socket = UdpSocket::bind("127.0.0.1:0").await?;
-    let mut reader = tokio::io::BufReader::new(stdin());
-    let mut input = String::new();
+async fn main() -> io::Result<()> {
+    let (house_maintainer_rx, player_interface_wx) = pipe()?;
+    let (player_interface_rx, house_maintainer_wx) = pipe()?;
 
-    println!("Weclome to Black Jack.");
+    let house_path = std::env::current_exe()?
+        .with_file_name("HouseServerMaintainer");
 
-    loop {
-        input.clear();
-
-        if reader.read_line(&mut input).await? == 0 {
-            break;
-        }
-
-        if input.trim() == "exit" {
-            break;
-        }
-
-        if !ping_house(&socket, house_port).await? {
-            house_port = get_house_port().await?;
-        }
-
-        match input.trim() {
-            "list" | "ls" => println!("{}", get_house_reponse(&socket, house_port, "list").await?),
-            "create" | "new" => println!("{}", get_house_reponse(&socket, house_port, "default table").await?),
-            _ => println!("Unknown command"),
-        }
-    }
-
-    Ok(())
-}
-
-async fn discover_house_server() -> std::io::Result<u16> {
-    let socket = Arc::new(
-        UdpSocket::bind("127.0.0.1:0").await?
-    );    
-    let current_port: u16 = socket.local_addr()?.port();
-    let starting_port: u16 = LOWER_PORT;
-    
-        let mut tasks: JoinSet<std::io::Result<Option<u16>>> = JoinSet::new();
-
-        for i in 0..NUMBER_OF_THREADS {
-            let sender_socket = Arc::clone(&socket);
-            let mut buffer: [u8; 16] = [0u8; 16];
-            tasks.spawn(async move {
-                let mut port = starting_port + i as u16;
-                while port <= UPPER_PORT {
-                    
-                    if port == current_port {
-                        port += NUMBER_OF_THREADS as u16;
-                        continue;
-                    }
-
-                    let addr = format!("127.0.0.1:{}", port);
-                    sender_socket.send_to(REQUEST, &addr).await.ok();
-                    match timeout(DISCOVERY_TIMEOUT, sender_socket.recv_from(&mut buffer)).await {
-                        Ok(Ok((len, sender))) => {
-                            if &buffer[..len] == RESPONSE {
-                                return Ok(Some(sender.port()));
-                            } else {
-                                port += NUMBER_OF_THREADS as u16;
-                            }
-                        }
-                        Ok(Err(e)) => {
-                            // std::io::Error
-                            return Err(e);
-                        }
-                        Err(_) => {
-                            // Timeout occurred, no response received
-                            port += NUMBER_OF_THREADS as u16;
-                        }
-                    }
-                }
-                return Ok(None);
-            });
-        }
-
-        while let Some(result) = tasks.join_next().await {
-            if let Some(value) = result?? {
-            tasks.abort_all();
-            return Ok(value);
-            }
-        }
-
-    return Err(Error::new(ErrorKind::NotFound, "House server not found"));
-}
-
-fn start_house_server() -> std::io::Result<u16> {
-    let mut child = Command::new(std::env::current_exe()?.with_file_name("house"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+    let mut house = Command::new(house_path)
+        .stdin(Stdio::from(house_maintainer_rx))
+        .stdout(Stdio::from(house_maintainer_wx))
+        .stderr(Stdio::inherit())
         .spawn()?;
 
-    let stdout = child.stdout.take().unwrap();
-    let mut reader = BufReader::new(stdout);
+    let mut player = {
+        let mut command = Command::new("python3");
 
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
+        command.arg("-u")
+            .arg("src/player/PlayerInterface.py")
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
 
-    let port = line.trim().parse::<u16>()
-        .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+        command.as_std_mut()
+            .fd_mappings(vec![
+                FdMapping {
+                    parent_fd: player_interface_rx.into(),
+                    child_fd: 3,
+                },
+                FdMapping {
+                    parent_fd: player_interface_wx.into(),
+                    child_fd: 4,
+                },
+            ])
+            .map_err(|_| io::Error::other("FD mapping collision"))?;
 
-    Ok(port)
-}
+        command.spawn()?
+    };
+    tokio::try_join!(player.wait(), house.wait())?;
 
-async fn get_house_port() -> std::io::Result<u16> {
-    match discover_house_server().await {
-        Ok(port) => Ok(port),
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            start_house_server()
-        }
-        Err(e) => Err(e),
-    }
-}
-
-async fn ping_house(socket: &UdpSocket, house_port: u16) -> std::io::Result<bool> {
-    let addr = format!("127.0.0.1:{}", house_port);
-    let mut buffer: [u8; 16] = [0u8; 16];
-    socket.send_to(b"PING", &addr).await?;
-    match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
-        Ok(Ok((len, _))) => {
-            if &buffer[..len] == b"PONG"{
-                return Ok(true)
-            } else {
-                return Ok(false)
-            }
-        }
-        Ok(Err(e)) => {
-            // std::io::Error
-            return Err(e);
-        }
-        Err(_) => {
-            // Timeout occurred, no response received
-            return Ok(false)
-        }
-    }
-}
-
-async fn get_house_reponse(socket: &UdpSocket, house_port: u16, request: &str) -> std::io::Result<String> {
-    let addr = format!("127.0.0.1:{}", house_port);
-    let mut buffer: [u8; 1024] = [0u8; 1024];
-    socket.send_to(request.as_bytes(), &addr).await?;
-    let mut response: String = String::new();
-    loop {
-        match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
-            Ok(Ok((len, _))) => {
-                response += &String::from_utf8_lossy(&buffer[..len]);
-            }
-            Ok(Err(e)) => {
-                // std::io::Error
-                return Err(e);
-            }
-            Err(_) => {
-                if response.is_empty() {
-                    return Err(Error::new(
-                    ErrorKind::TimedOut,
-                    "House server response timed out",
-                    ));
-                } else {
-                    return Ok(response)
-                }
-            }
-        }
-    }
+    Ok(())
 }

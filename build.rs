@@ -10,7 +10,7 @@ fn main() {
         .to_command()
         .args(["src/table/TableServer.cpp", "src/table/CardDeck.cpp"])
         .arg("-o")
-        .arg(out.join("table"))
+        .arg(out.join("TableServer"))
         .status()
         .expect("failed to run the C++ compiler for the table server");
 

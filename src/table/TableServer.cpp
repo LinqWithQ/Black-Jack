@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <iostream>
 #include <cstring>
 #include <netinet/in.h>
@@ -12,24 +13,15 @@ constexpr int PORT = 0;
 constexpr int BUFFER_SIZE = 256;
 constexpr int IDLE_TIMEOUT = 60;
 
+int sockfd;
+uint16_t assignedPort;
 sockaddr_in house_server_addr{};
 
 std::unordered_map<uint16_t, uint16_t> players;
 
-int main(int argc, char* argv[]) {
-    if (argc != 2) {
-        std::cerr << "Usage: " << argv[0] << " <house_port>\n";
-        return 1;
-    }
-
-    // house server's addr
-    int house_server_port = std::stoi(argv[1]);
-    house_server_addr.sin_family = AF_INET;
-    house_server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    house_server_addr.sin_port = htons(house_server_port);
-
-    int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (sockfd < 0) {
+int get_port(int argc, char* argv[], int* sockfd, uint16_t* assignedPort) {
+    *sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (*sockfd < 0) {
         perror("Socket creation failed");
         return 1;
     }
@@ -38,21 +30,41 @@ int main(int argc, char* argv[]) {
     server_addr.sin_family = AF_INET;
     server_addr.sin_addr.s_addr = INADDR_ANY;
     server_addr.sin_port = htons(PORT);
-    if (bind(sockfd, reinterpret_cast<sockaddr*>(&server_addr), sizeof(server_addr)) < 0) {
+    if (bind(*sockfd, reinterpret_cast<sockaddr*>(&server_addr), sizeof(server_addr)) < 0) {
         perror("Bind failed");
-        close(sockfd);
+        close(*sockfd);
         return 1;
     }
 
     socklen_t addr_len = sizeof(server_addr);
-    if (getsockname(sockfd, reinterpret_cast<sockaddr*>(&server_addr),
+    if (getsockname(*sockfd, reinterpret_cast<sockaddr*>(&server_addr),
                     &addr_len) < 0) {
         perror("getsockname failed");
-        close(sockfd);
+        close(*sockfd);
         return 1;
     }
-    uint16_t assignedPort = ntohs(server_addr.sin_port);
-    std::cout << assignedPort << std::endl;
+    *assignedPort = ntohs(server_addr.sin_port);
+    return 0;
+}
+
+int set_up_house_addr(int argc, char* argv[]) {
+    if (argc != 2) {
+        std::cerr << "Usage: " << argv[0] << " <house_port>\n";
+        return 1;
+    }
+
+    // house server's addr
+    uint16_t house_server_port = static_cast<uint16_t>(std::stoi(argv[1]));
+    house_server_addr.sin_family = AF_INET;
+    house_server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    house_server_addr.sin_port = htons(house_server_port);
+    return 0;
+}
+
+int main(int argc, char* argv[]) {
+    if (set_up_house_addr(argc, argv) || get_port(argc, argv, &sockfd, &assignedPort)) {
+        return 1;
+    }
 
     char buffer[BUFFER_SIZE];
     std::memset(buffer, 0, BUFFER_SIZE);
@@ -69,7 +81,7 @@ int main(int argc, char* argv[]) {
     }
 
     // signal house
-    std::cout << "READY" << std::endl;
+    std::cout << assignedPort << std::endl;
 
     while (true) {
         sockaddr_in client_addr{};

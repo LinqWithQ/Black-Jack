@@ -2,6 +2,7 @@
 name = "black-jack"
 version = "0.1.0"
 edition = "2024"
+default-run = "black-jack"
 
 [dependencies]
 s2n-quic = "1"
@@ -11,10 +12,15 @@ tokio = { version = "1", features = ["full"] }
 anyhow = "1.0"
 cxx = "1.0"
 rand = "0.10.0"
+command-fds = "0.3"
 
 [build-dependencies]
 cc = "1"
 
 [[bin]]
-name = "house"
-path = "src/house/server.rs"
+name = "HouseServer"
+path = "src/house/HouseServer.rs"
+
+[[bin]]
+name = "HouseServerMaintainer"
+path = "src/house/HouseServerMaintainer.rs"

@@ -7,13 +7,16 @@ use std::io::{Error, ErrorKind};
 use tokio::process::Command;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use black_jack::house::protocol::*;
+
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const STANDARD_TIMEOUT: Duration = Duration::from_millis(50);
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let socket = UdpSocket::bind("127.0.0.1:0").await?;
     println!("{}", socket.local_addr()?.port());
-    let mut current = [0u8; 256];
+    let mut buffer = [0u8; 256];
     let mut tables: HashMap<u16, String> = HashMap::new();
     let mut exits = tokio::task::JoinSet::new();
     loop {
@@ -38,7 +41,7 @@ async fn main() -> std::io::Result<()> {
             // self terminate if idle
             result = timeout(
                 IDLE_TIMEOUT,
-                socket.recv_from(&mut current)
+                socket.recv_from(&mut buffer)
             ) => result,
         };
 
@@ -49,15 +52,13 @@ async fn main() -> std::io::Result<()> {
             Ok(result) => {
                 let (len, sender) = result?;
 
-                if &current[..len] == b"BLACK JACK?" {
-                    socket.send_to(b"BLACK JACK!", sender).await?;
+                // for discovery and ping
+                if &buffer[..len] == DISCOVER {
+                    socket.send_to(DISCOVER_ACK, sender).await?;
                 }
 
-                if &current[..len] == b"PING" {
-                    socket.send_to(b"PONG", sender).await?;
-                }
-
-                if &current[..len] == b"default table" {
+                // create new table
+                if &buffer[..len] == BASIC_TABLE {
                     let (table_port, mut child) = match create_table(
                         socket.local_addr()?.port()
                     ).await {
@@ -77,16 +78,10 @@ async fn main() -> std::io::Result<()> {
                     socket.send_to(&table_port.to_string().into_bytes(), sender).await?;
                 }
 
-                if &current[..len] == b"list" {
-                    if !tables.is_empty() {
-                        for (table_port, table_name) in &tables {
-                            let response = format!("{}: {}\n", table_port, table_name);
-                            socket.send_to(response.as_bytes(), sender).await.ok();
-                        }
-                    } else {
-                        let response = format!("no active table");
-                        socket.send_to(response.as_bytes(), sender).await.ok();
-                    }
+                // list all existing tables
+                if &buffer[..len] == LIST_TABLES {
+                    let response = get_table_list(&tables);
+                    socket.send_to(response.as_bytes(), sender).await.ok();
                 }
             }
             Err(_) => {
@@ -103,7 +98,7 @@ async fn main() -> std::io::Result<()> {
 }
 
 async fn create_table(port: u16) -> std::io::Result<(u16, tokio::process::Child)> {
-    let mut child = Command::new(concat!(env!("OUT_DIR"), "/table"))
+    let mut child = Command::new(concat!(env!("OUT_DIR"), "/TableServer"))
         .arg(port.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -115,19 +110,30 @@ async fn create_table(port: u16) -> std::io::Result<(u16, tokio::process::Child)
     let mut line = String::new();
 
     // read port number
-    reader.read_line(&mut line).await?;
+    timeout(
+        STANDARD_TIMEOUT,
+        reader.read_line(&mut line),
+    ).await
+        .map_err(|_| Error::new(
+            ErrorKind::TimedOut,
+            "Table startup timed out",
+        ))??;
     let table_port = line.trim().parse::<u16>()
         .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
 
-    // read READY
-    line.clear();
-    reader.read_line(&mut line).await?;
-    if line.trim() != "READY" {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "Table failed to initialize",
-        ));
+    Ok((table_port, child))
+}
+
+fn get_table_list(tables: &HashMap<u16, String>) -> String {
+    if tables.is_empty() {
+        return "no active table".to_string();
     }
 
-    Ok((table_port, child))
+    let mut response = String::new();
+
+    for (table_port, table_name) in tables {
+        response.push_str(&format!("{table_port}: {table_name}\n"));
+    }
+
+    response
 }
