@@ -48,6 +48,7 @@ async fn main() -> std::io::Result<()> {
             _ => "Unknown command".to_string(),
         };
 
+        // double \n to indicate end of reponse
         println!("{}\n", response.trim_end());
     }
 
@@ -166,9 +167,13 @@ async fn get_house_reponse(socket: &UdpSocket, house_port: u16, request: &[u8]) 
     let mut buffer: [u8; 1024] = [0u8; 1024];
     socket.send_to(request, &addr).await?;
     let mut response: String = String::new();
+    // timeout to indicate end of content
     loop {
         match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
-            Ok(Ok((len, _))) => {
+            Ok(Ok((len, sender))) => {
+                if sender.port() != house_port {
+                    continue;
+                }
                 response += &String::from_utf8_lossy(&buffer[..len]);
             }
             Ok(Err(e)) => {

@@ -74,7 +74,7 @@ async fn main() -> std::io::Result<()> {
                         (table_port, child.wait().await)
                     });
 
-                    tables.insert(table_port, "default table".to_string());
+                    tables.insert(table_port, "basic table".to_string());
                     socket.send_to(&table_port.to_string().into_bytes(), sender).await?;
                 }
 

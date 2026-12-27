@@ -1,7 +1,9 @@
 #include <cstdint>
 #include <iostream>
 #include <cstring>
+#include <string>
 #include <netinet/in.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -17,9 +19,28 @@ int sockfd;
 uint16_t assignedPort;
 sockaddr_in house_server_addr{};
 
-std::unordered_map<uint16_t, uint16_t> players;
+std::unordered_map<uint16_t, int> player_port_to_player_num;
+std::unordered_map<int, uint16_t> player_num_to_player_port;
+int next_player_number = 0;
 
-int get_port(int argc, char* argv[], int* sockfd, uint16_t* assignedPort) {
+void add_player(int player_num, uint16_t player_port) {
+    player_port_to_player_num[player_port] = next_player_number;
+    player_num_to_player_port[player_num] = player_port;
+}
+
+void remove_player(int player_num) {
+    uint16_t player_port = player_num_to_player_port[player_num];
+    player_port_to_player_num.erase(player_port);
+    player_num_to_player_port.erase(player_num);
+}
+
+void remove_player(uint16_t player_port) {
+    int player_num = player_port_to_player_num[player_port];
+    player_port_to_player_num.erase(player_port);
+    player_num_to_player_port.erase(player_num);
+}
+
+int get_port(int* sockfd, uint16_t* assignedPort) {
     *sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (*sockfd < 0) {
         perror("Socket creation failed");
@@ -62,7 +83,7 @@ int set_up_house_addr(int argc, char* argv[]) {
 }
 
 int main(int argc, char* argv[]) {
-    if (set_up_house_addr(argc, argv) || get_port(argc, argv, &sockfd, &assignedPort)) {
+    if (set_up_house_addr(argc, argv) || get_port(&sockfd, &assignedPort)) {
         return 1;
     }
 
@@ -99,9 +120,13 @@ int main(int argc, char* argv[]) {
             }
 
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                std::cerr << "Idle for 1 minute. Shutting down.\n";
-                break;
-            }
+                // only terminate if there is no player
+                if (player_num_to_player_port.empty()) {
+                    std::cerr << "Idle for 1 minute. Shutting down.\n";
+                    break;
+                }
+                continue;
+}
 
             perror("recvfrom failed");
             close(sockfd);
@@ -109,6 +134,31 @@ int main(int argc, char* argv[]) {
         }
 
         buffer[bytes_received] = '\0';
+
+        if (std::strcmp(buffer, "JOIN?") == 0) {
+            uint16_t player_port = ntohs(client_addr.sin_port);
+            add_player(next_player_number, player_port);
+            std::string response = "JOIN! " + std::to_string(next_player_number++);
+            sendto(
+                sockfd, response.data(), response.size(), 0,
+                reinterpret_cast<sockaddr*>(&client_addr), client_len
+            );
+            continue;
+        }
+
+        // filters non-player message
+        if (!player_port_to_player_num.count(ntohs(client_addr.sin_port))) continue;
+
+        if (std::strcmp(buffer, "QUIT?") == 0) {
+            uint16_t player_port = ntohs(client_addr.sin_port);
+            remove_player(player_port);
+            const char* response = "QUIT!";
+            sendto(
+                sockfd, response, std::strlen(response), 0,
+                reinterpret_cast<sockaddr*>(&client_addr), client_len
+            );
+            continue;
+        }
 
         // repponse
         const char* reply = "Hello from server testing";
