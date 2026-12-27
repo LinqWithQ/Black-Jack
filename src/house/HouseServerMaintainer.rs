@@ -10,7 +10,7 @@ use tokio::io::{stdin, AsyncBufReadExt};
 use black_jack::house::protocol::*;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(10);
-const STANDARD_TIMEOUT: Duration = Duration::from_millis(500);
+const STANDARD_TIMEOUT: Duration = Duration::from_millis(250);
 const LOWER_PORT: u16 = 32768;
 const UPPER_PORT: u16 = 60999;
 const NUMBER_OF_THREADS: usize = 128;

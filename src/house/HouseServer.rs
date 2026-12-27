@@ -52,6 +52,11 @@ async fn main() -> std::io::Result<()> {
             Ok(result) => {
                 let (len, sender) = result?;
 
+                // filter incoming packages from internet
+                if !sender.ip().is_loopback() {
+                    continue;
+                }
+
                 // for discovery and ping
                 if &buffer[..len] == DISCOVER {
                     socket.send_to(DISCOVER_ACK, sender).await?;
@@ -98,7 +103,7 @@ async fn main() -> std::io::Result<()> {
 }
 
 async fn create_table(port: u16) -> std::io::Result<(u16, tokio::process::Child)> {
-    let mut child = Command::new(concat!(env!("OUT_DIR"), "/TableServer"))
+    let mut child = Command::new(concat!(env!("OUT_DIR"), "/BasicTableServer"))
         .arg(port.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

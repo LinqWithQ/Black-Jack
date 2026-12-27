@@ -4,25 +4,30 @@ import socket
 import time
 import select
 
-maintainer_rx = os.fdopen(3, "r")
-maintainer_wx = os.fdopen(4, "w")
+STANDARD_TIMEOUT = 0.25
 
-player_num = -1
 player_socket = None
+player_num = -1
 joined = False
 table_server_port = -1
 
 def main():
-    global joined, table_server_port
+    global joined, table_server_port, player_num
 
     print("Welcome to Black Jack.")
 
     while True:
         if joined:
             # communication with table server
-            in_game()
-            quit_table()
-            joined = False
+            try:
+                in_game()
+            finally:
+                if not quit_table():
+                    if joined:
+                        print("The table did not confirm your exit.")
+                joined = False
+                player_num = -1
+                table_server_port = -1
             continue
         else:
             try:
@@ -61,27 +66,49 @@ def main():
     maintainer_wx.close()
     maintainer_rx.close()
 
-def exchange(target, request, pattern):
-    player_socket.sendto(request, target)
-    deadline = time.monotonic() + 0.5
+def in_game():
+    global joined
+    table_server = ("127.0.0.1", table_server_port)
+    prompt = f"Table {table_server_port} > "
 
     while True:
-        remaining = deadline - time.monotonic()
+        try:
+            command = input(prompt)
+        except EOFError:
+            return
 
-        if remaining <= 0:
-            return None
+        if command.strip() == "exit":
+            return
 
-        if not select.select([player_socket], [], [], remaining)[0]:
-            return None
+        match = exchange(table_server, command.encode("utf-8"), rb"(?s).+")
+        if match is None:
+            print("No reply from the table. Returning to home.")
+            joined = False
+            return
+        print(match.group(0).decode("utf-8", errors="replace"))
 
-        reply, sender = player_socket.recvfrom(1024)
+def exchange(target, request, pattern):
+    try:
+        PLAYER_SOCKET.sendto(request, target)
+        deadline = time.monotonic() + STANDARD_TIMEOUT
 
-        if sender != target:
-            continue
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
 
-        match = re.fullmatch(pattern, reply)
-        if match:
-            return match
+            if not select.select([PLAYER_SOCKET], [], [], remaining)[0]:
+                return None
+
+            reply, sender = PLAYER_SOCKET.recvfrom(1024)
+            if sender != target:
+                continue
+
+            match = re.fullmatch(pattern, reply)
+            if match:
+                return match
+    except OSError:
+        return None
 
 def quit_table() -> bool:
     target = ("127.0.0.1", table_server_port)
@@ -111,24 +138,20 @@ def table_server_checker(port: int) -> bool:
     else:
         return False  # Maintainer disconnected
 
-    print("debug")
     return found and join_table(port)
 
-def in_game():
-    while True:
-        print(table_server_port)
-        break
-
 def initialize_player_socket():
-    global player_socket
+    global PLAYER_SOCKET, STANDARD_TIMEOUT
     UDP_IP = "127.0.0.1"
     UDP_PORT = 0
 
-    player_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    player_socket.bind((UDP_IP, UDP_PORT))
-    player_socket.settimeout(0.5)
+    PLAYER_SOCKET = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    PLAYER_SOCKET.bind((UDP_IP, UDP_PORT))
+    PLAYER_SOCKET.settimeout(STANDARD_TIMEOUT)
     return
 
 if  __name__ == "__main__":
+    maintainer_rx = os.fdopen(3, "r")
+    maintainer_wx = os.fdopen(4, "w")
     initialize_player_socket()
     main()
