@@ -34,7 +34,9 @@ def main():
                 command = input("> ")
             except EOFError:
                 break
+
             # communication with house server maintainer
+            
             # joining table server
             join_command_pattern = r"join \d{4,5}"
             match = re.fullmatch(join_command_pattern, command)
@@ -62,9 +64,6 @@ def main():
                 print(line, end="")
             else:
                 break  # Maintainer disconnected
-
-    maintainer_wx.close()
-    maintainer_rx.close()
 
 def in_game():
     global joined
@@ -155,3 +154,5 @@ if  __name__ == "__main__":
     maintainer_wx = os.fdopen(4, "w")
     initialize_player_socket()
     main()
+    maintainer_wx.close()
+    maintainer_rx.close()

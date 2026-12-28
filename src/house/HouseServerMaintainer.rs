@@ -14,6 +14,7 @@ const STANDARD_TIMEOUT: Duration = Duration::from_millis(250);
 const LOWER_PORT: u16 = 32768;
 const UPPER_PORT: u16 = 60999;
 const NUMBER_OF_THREADS: usize = 128;
+const BUFFER_SIZE: usize = 1024;
 
 
 #[tokio::main]
@@ -66,7 +67,7 @@ async fn discover_house_server() -> std::io::Result<u16> {
 
         for i in 0..NUMBER_OF_THREADS {
             let sender_socket = Arc::clone(&socket);
-            let mut buffer: [u8; 16] = [0u8; 16];
+            let mut buffer: [u8; BUFFER_SIZE] = [0u8; BUFFER_SIZE];
             tasks.spawn(async move {
                 let mut port = starting_port + i as u16;
                 while port <= UPPER_PORT {
@@ -141,7 +142,7 @@ async fn get_house_port() -> std::io::Result<u16> {
 
 async fn ping_house(socket: &UdpSocket, house_port: u16) -> std::io::Result<bool> {
     let addr = format!("127.0.0.1:{}", house_port);
-    let mut buffer: [u8; 16] = [0u8; 16];
+    let mut buffer: [u8; BUFFER_SIZE] = [0u8; BUFFER_SIZE];
     socket.send_to(PING, &addr).await?;
     match timeout(STANDARD_TIMEOUT, socket.recv_from(&mut buffer)).await {
         Ok(Ok((len, _))) => {
@@ -164,7 +165,7 @@ async fn ping_house(socket: &UdpSocket, house_port: u16) -> std::io::Result<bool
 
 async fn get_house_reponse(socket: &UdpSocket, house_port: u16, request: &[u8]) -> std::io::Result<String> {
     let addr = format!("127.0.0.1:{}", house_port);
-    let mut buffer: [u8; 1024] = [0u8; 1024];
+    let mut buffer: [u8; BUFFER_SIZE] = [0u8; BUFFER_SIZE];
     socket.send_to(request, &addr).await?;
     let mut response: String = String::new();
     // timeout to indicate end of content

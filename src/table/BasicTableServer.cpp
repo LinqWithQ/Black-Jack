@@ -165,6 +165,9 @@ int main(int argc, char* argv[]) {
         for (int player_number : idle_players) {
             remove_player(player_number);
         }
+        if (player_port_to_player_number.empty()) {
+        empty_since = std::chrono::steady_clock::now();
+        }
 
         sockaddr_in client_addr{};
         socklen_t client_len = sizeof(client_addr);
@@ -215,7 +218,7 @@ int main(int argc, char* argv[]) {
         }
 
         // repponse
-        const char* reply = "Hello from server testing";
+        const char* reply = "Hello from server testing.";
         sendto(
             sockfd, reply, std::strlen(reply), 0,
             reinterpret_cast<sockaddr*>(&client_addr), client_len
