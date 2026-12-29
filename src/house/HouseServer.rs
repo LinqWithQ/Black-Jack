@@ -103,7 +103,7 @@ async fn main() -> std::io::Result<()> {
 }
 
 async fn create_table(port: u16) -> std::io::Result<(u16, tokio::process::Child)> {
-    let mut child = Command::new(concat!(env!("OUT_DIR"), "/BasicTableServer"))
+    let mut child = Command::new(concat!(env!("OUT_DIR"), "/TableServer"))
         .arg(port.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

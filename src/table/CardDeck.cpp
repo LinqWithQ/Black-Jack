@@ -3,9 +3,7 @@
 #include <random>
 #include <vector>
 
-CardDeck::CardDeck() {
-    CardDeck(1);
-}
+CardDeck::CardDeck() : CardDeck(1) {}
 
 CardDeck::CardDeck(int numDecks) {
     if (numDecks < 1) {

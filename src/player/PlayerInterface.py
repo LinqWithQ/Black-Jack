@@ -1,42 +1,42 @@
 import os
 import re
+import sys
 import socket
 import time
 import select
 
 STANDARD_TIMEOUT = 0.25
 
-player_socket = None
-player_num = -1
-joined = False
-table_server_port = -1
+PLAYER_SOCKET = None
+PLAYER_NUMBER = -1
+JOINED = False
+TABLE_SERVER_PORT = -1
+TABLE_SERVER_REPLY_PATTERN = rb"(?s)REPLY: .+"
+BUFFER_SIZE = 1024
 
 def main():
-    global joined, table_server_port, player_num
-
+    global JOINED, TABLE_SERVER_PORT, PLAYER_NUMBER
     print("Welcome to Black Jack.")
-
     while True:
-        if joined:
+        if JOINED:
             # communication with table server
             try:
                 in_game()
             finally:
                 if not quit_table():
-                    if joined:
+                    if JOINED:
                         print("The table did not confirm your exit.")
-                joined = False
-                player_num = -1
-                table_server_port = -1
+                JOINED = False
+                PLAYER_NUMBER = -1
+                TABLE_SERVER_PORT = -1
             continue
         else:
             try:
                 command = input("> ")
             except EOFError:
                 break
-
-            # communication with house server maintainer
             
+            # communication with house server maintainer
             # joining table server
             join_command_pattern = r"join \d{4,5}"
             match = re.fullmatch(join_command_pattern, command)
@@ -44,8 +44,8 @@ def main():
                 match = re.search(r'-?\d+', command)
                 port_number = int(match.group())
                 if table_server_checker(port_number):
-                    joined = True
-                    table_server_port = port_number
+                    JOINED = True
+                    TABLE_SERVER_PORT = port_number
                 else:
                     print("Table server does not exist.")
                 continue;
@@ -66,25 +66,36 @@ def main():
                 break  # Maintainer disconnected
 
 def in_game():
-    global joined
-    table_server = ("127.0.0.1", table_server_port)
-    prompt = f"Table {table_server_port} > "
+    global JOINED, TABLE_SERVER_PORT, TABLE_SERVER_REPLY_PATTERN
+    table_server = ("127.0.0.1", TABLE_SERVER_PORT)
+    prompt = f"Table {TABLE_SERVER_PORT} > "
 
-    while True:
-        try:
-            command = input(prompt)
-        except EOFError:
-            return
+    inputs = [PLAYER_SOCKET, sys.stdin]
 
-        if command.strip() == "exit":
-            return
+    while inputs:
+        print(prompt, end="", flush=True)
+        readable, _, exceptional = select.select(inputs, [], inputs)
+        for source in readable:
+            if source is PLAYER_SOCKET:
+                message, sender = PLAYER_SOCKET.recvfrom(BUFFER_SIZE)
+                if sender != table_server: 
+                    continue
+                print(message.decode("utf-8"))
+            else:
+                try:
+                    command = input()
+                except EOFError:
+                    return
 
-        match = exchange(table_server, command.encode("utf-8"), rb"(?s).+")
-        if match is None:
-            print("No reply from the table. Returning to home.")
-            joined = False
-            return
-        print(match.group(0).decode("utf-8", errors="replace"))
+                if command.strip() == "exit":
+                    return
+
+                match = exchange(table_server, command.encode("utf-8"), TABLE_SERVER_REPLY_PATTERN)
+                if match is None:
+                    print("No reply from the table. Returning to home.")
+                    JOINED = False
+                    return
+                print(match.group(0).decode("utf-8", errors="replace"))
 
 def exchange(target, request, pattern):
     try:
@@ -99,7 +110,7 @@ def exchange(target, request, pattern):
             if not select.select([PLAYER_SOCKET], [], [], remaining)[0]:
                 return None
 
-            reply, sender = PLAYER_SOCKET.recvfrom(1024)
+            reply, sender = PLAYER_SOCKET.recvfrom(BUFFER_SIZE)
             if sender != target:
                 continue
 
@@ -110,19 +121,17 @@ def exchange(target, request, pattern):
         return None
 
 def quit_table() -> bool:
-    target = ("127.0.0.1", table_server_port)
+    global TABLE_SERVER_PORT
+    target = ("127.0.0.1", TABLE_SERVER_PORT)
     return exchange(target, b"QUIT?", rb"QUIT!") is not None
     
 def join_table(port: int) -> bool:
-    global player_num
-
     target = ("127.0.0.1", port)
-    match = exchange(target, b"JOIN?", rb"JOIN! (\d+)")
+    match = exchange(target, b"JOIN?", rb"JOIN!")
 
     if not match:
         return False
 
-    player_num = int(match.group(1))
     return True
 
 def table_server_checker(port: int) -> bool:

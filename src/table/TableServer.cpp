@@ -15,52 +15,48 @@
 #include "Player.h"
 
 constexpr int PORT = 0;
-constexpr int BUFFER_SIZE = 256;
+constexpr int BUFFER_SIZE = 1024;
 constexpr int LOOP_DURATION = 1;
 
 int sockfd;
 uint16_t assigned_port;
 sockaddr_in house_server_addr{};
 
-std::unordered_map<uint16_t, int> player_port_to_player_number;
-std::unordered_map<int, Player> player_number_to_player_object;
-int next_player_number = 0;
-
-void update_player_last_activity_time(int player_number) {
-    player_number_to_player_object.at(player_number).update_last_activity_time();
-}
+std::unordered_map<uint16_t, Player> player_port_to_player_object;
 
 void update_player_last_activity_time(uint16_t player_port) {
-    update_player_last_activity_time(player_port_to_player_number[player_port]);
+    player_port_to_player_object.at(player_port).update_last_activity_time();
 }
-void add_player(int player_num, uint16_t player_port) {
-    player_port_to_player_number[player_port] = player_num;
-    player_number_to_player_object.emplace(player_num, Player(player_num, player_port));
-}
-
-void remove_player(int player_num) {
-    auto player = player_number_to_player_object.find(player_num);
-    if (player == player_number_to_player_object.end()) return;
-
-    player_port_to_player_number.erase(player->second.get_player_port());
-    player_number_to_player_object.erase(player);
+void add_player(uint16_t player_port) {
+    player_port_to_player_object.emplace(player_port, Player(player_port));
 }
 
 void remove_player(uint16_t player_port) {
-    int player_num = player_port_to_player_number[player_port];
-    player_port_to_player_number.erase(player_port);
-    player_number_to_player_object.erase(player_num);
+    auto player = player_port_to_player_object.find(player_port);
+    if (player == player_port_to_player_object.end()) return;
+
+    player_port_to_player_object.erase(player->second.get_player_port());
+}
+
+void kick_idle_player(std::chrono::steady_clock::time_point& empty_since) {
+    std::vector<uint16_t> idle_players;
+    for (auto& [player_port, player] : player_port_to_player_object) {
+        if (player.is_timeout()) {
+            idle_players.push_back(player_port);
+        }
+    }
+    for (uint16_t player_port : idle_players) {
+        remove_player(player_port);
+    }
+    if (player_port_to_player_object.empty()) {
+    empty_since = std::chrono::steady_clock::now();
+    }
 }
 
 void player_joining(sockaddr_in client_addr, socklen_t client_len) {
-    std::string response;
     uint16_t player_port = ntohs(client_addr.sin_port);
-    if (!player_port_to_player_number.count(player_port)) {
-        add_player(next_player_number, player_port);
-        response = "JOIN! " + std::to_string(next_player_number++);
-    } else {
-        response = "JOIN! " + std::to_string(player_port_to_player_number[player_port]);
-    }
+    add_player(player_port);
+    std::string response = "JOIN!";
     sendto(
         sockfd, response.data(), response.size(), 0,
         reinterpret_cast<sockaddr*>(&client_addr), client_len
@@ -75,9 +71,8 @@ void player_quiting(sockaddr_in client_addr, socklen_t client_len, std::chrono::
         sockfd, response, std::strlen(response), 0,
         reinterpret_cast<sockaddr*>(&client_addr), client_len
     );
-
     // check if there is no player left
-    if (player_port_to_player_number.empty()) {
+    if (player_port_to_player_object.empty()) {
         empty_since = std::chrono::steady_clock::now();
     }
 }
@@ -132,7 +127,7 @@ int main(int argc, char* argv[]) {
     char buffer[BUFFER_SIZE];
     std::memset(buffer, 0, BUFFER_SIZE);
 
-    // setting max loop duration
+    // setting max duration per loop
     timeval timeout{};
     timeout.tv_sec = LOOP_DURATION;
     timeout.tv_usec = 0;
@@ -146,32 +141,42 @@ int main(int argc, char* argv[]) {
     // signal house
     std::cout << assigned_port << std::endl;
 
+    // timer for self terminating
     auto empty_since = std::chrono::steady_clock::now();
     while (true) {
-        // self terminating
+        // check for self terminating
         auto elapsed = std::chrono::steady_clock::now() - empty_since;
-        if (player_number_to_player_object.empty() && elapsed >= std::chrono::seconds(60)) {
+
+        // timeout and no active player
+        if (player_port_to_player_object.empty() && elapsed >= std::chrono::seconds(60)) {
             std::cerr << "Idle for 1 minute. Shutting down.\n";
             break;
         } 
 
         // kick idle players
-        std::vector<int> idle_players;
-        for (auto& [player_number, player] : player_number_to_player_object) {
-            if (player.is_timeout()) {
-                idle_players.push_back(player_number);
+        if (!player_port_to_player_object.empty()) {
+            kick_idle_player(empty_since);
+        }
+
+        // for testing purpose
+        const char* message = "Ping";
+        sockaddr_in player_addr{};
+        player_addr.sin_family = AF_INET;
+        player_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        for (const auto& [player_port, _] : player_port_to_player_object) {
+            player_addr.sin_port = htons(player_port);
+            if (sendto(
+                sockfd, message, std::strlen(message), 0,
+                reinterpret_cast<sockaddr*>(&player_addr),
+                sizeof(player_addr)
+            ) < 0) {
+                perror("sendto failed");
             }
         }
-        for (int player_number : idle_players) {
-            remove_player(player_number);
-        }
-        if (player_port_to_player_number.empty()) {
-        empty_since = std::chrono::steady_clock::now();
-        }
 
+        // informations
         sockaddr_in client_addr{};
         socklen_t client_len = sizeof(client_addr);
-
         ssize_t bytes_received = recvfrom(
             sockfd, buffer, BUFFER_SIZE - 1, 0,
             reinterpret_cast<sockaddr*>(&client_addr), &client_len
@@ -192,6 +197,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
+        // convert into string
         buffer[bytes_received] = '\0';
 
         // filter incoming packages from the internet
@@ -199,32 +205,31 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        // join
+        // player joining
         if (std::strcmp(buffer, "JOIN?") == 0) {
             player_joining(client_addr, client_len);
             continue;
         }
 
         // filters non-player message
-        if (!player_port_to_player_number.count(ntohs(client_addr.sin_port))) continue;
+        if (!player_port_to_player_object.count(ntohs(client_addr.sin_port))) continue;
 
         // update player last activity time
         update_player_last_activity_time(ntohs(client_addr.sin_port));
 
-        // quit
+        // player quiting
         if (std::strcmp(buffer, "QUIT?") == 0) {
             player_quiting(client_addr, client_len, empty_since);
             continue;
         }
 
-        // repponse
-        const char* reply = "Hello from server testing.";
+        // repponse, all start with "REPLY: "
+        const char* reply = "REPLY: Hello from server testing.";
         sendto(
             sockfd, reply, std::strlen(reply), 0,
             reinterpret_cast<sockaddr*>(&client_addr), client_len
         );
     }
-
     close(sockfd);
     return 0;
 }

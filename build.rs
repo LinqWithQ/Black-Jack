@@ -9,12 +9,12 @@ fn main() {
     let status = compiler
         .to_command()
         .args([
-            "src/table/BasicTableServer.cpp",
+            "src/table/TableServer.cpp",
             "src/table/CardDeck.cpp",
             "src/table/Player.cpp",
         ])
         .arg("-o")
-        .arg(out.join("BasicTableServer"))
+        .arg(out.join("TableServer"))
         .status()
         .expect("failed to run the C++ compiler for the table server");
 
