@@ -158,6 +158,7 @@ int main(int argc, char* argv[]) {
             kick_idle_player(empty_since);
         }
 
+        /*
         // for testing purpose
         const char* message = "Ping";
         sockaddr_in player_addr{};
@@ -173,6 +174,7 @@ int main(int argc, char* argv[]) {
                 perror("sendto failed");
             }
         }
+        */
 
         // informations
         sockaddr_in client_addr{};
